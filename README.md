@@ -187,3 +187,81 @@ Line 3: Sunset St Pauls Graphic Tee | OOS Recovered (Purchased)  |    64 Session
 | **Purchasing & Reordering** | **Adjusted EOQ (Units)** | **Row 4: Pre-OOS Velocity** | Order **310 units per batch** to prevent instant stockout upon paid ad reactivation. |
 | **Financial Damage Control** | **Net Revenue Leakage (£)** | **Row 5: Actual OOS** | Focus on **£3,902.72 net loss** after accounting for £1.5K in substitute cross-sell saves. |
 | **Merchandising Efficiency** | **OOS Recovery Rate (%)** | **Row 5: Actual OOS** | Optimize substitute product modules on the PDP if recovery falls below the 28% baseline. |
+
+______
+
+# Dual-Scenario Out-of-Stock (OOS) & Ghost Demand Methodology
+
+Google Sheet Calculator - https://docs.google.com/spreadsheets/d/1oIqHRXCXIXxDzHKdiuGVGJUel8emKDrHZOlqBxhUtdQ/edit?usp=sharing
+
+## Calculator Overview & Goal
+The **Calculator** is a dual-scenario Google Sheets model that bridges BigQuery and Looker Studio PDP session telemetry with merchandising and inventory planning metrics.
+
+Its goal is to turn raw out-of-stock browsing and purchase signals into clear, decision-ready numbers—quantifying unfulfilled demand ("ghost demand"), measuring how much revenue is recovered via substitute purchases, sizing net revenue leakage over a given window and on a weekly pace, and translating demand into annualised run rates and illustrative Economic Order Quantity (EOQ) targets.
+
+---
+
+## 1. Why Ghost Demand Matters ("Zero Sales" Blind Spot)
+Standard e-commerce reporting displays **£0 revenue** when a product is out of stock—making actively viewed out-of-stock (OOS) SKUs look like "no activity" rather than unrealized demand.
+
+By pairing historical **in-stock conversion rates (CVR)** with **out-of-stock Product Detail Page (PDP) session telemetry** and **substitute recovery tracking**, this framework quantifies:
+- **Gross Ghost Demand & Opportunity:** Estimated unit and revenue demand walking away from an OOS SKU before accounting for substitute purchases.
+- **Substitute Recovery:** Sessions that hit an OOS PDP and still complete a purchase (such as an alternative/available item).
+- **Net Revenue Leakage & Weekly Pace:** Unrecovered revenue loss over the evaluation window and on a 7-day "walking out the door" pace.
+- **Replenishment Signals (EOQ):** Annualised demand run rates and illustrative Economic Order Quantity (EOQ) targets to support inventory planning.
+
+---
+
+## 2. Core Architectural Rules
+
+### Rule A: Two Distinct Traffic Regimes — Never Subtract Across Rows
+Each SKU is evaluated across **two separate scenario rows** rather than a single blended calculation:
+1. **Pre-OOS Full-Channel Velocity (Benchmark Row):** Models full-channel PDP demand over a reference window (with `OOS Recovery Rate (%)` set to `0.00%`) to establish a demand benchmark and upper reorder reference.
+2. **Actual OOS Organic Velocity (Paid Suppressed Row):** Isolates actual stockout exposure across OOS PDP sessions (abandoned + recovered), measuring gross opportunity, substitute recovery, net leakage, weekly run rates, and a conservative reorder reference.
+
+**Critical Math Rule:** Do **not** subtract net revenue leakage from the Actual OOS row from the gross revenue opportunity of the Pre-OOS Full-Channel row. Each row represents a separate traffic regime and must be evaluated within its own scenario.
+
+### Rule B: PDP-Anchored Telemetry vs. Broad Site-Wide Traffic
+Demand calculations use **PDP-anchored sessions** (sessions where a user visited a PDP via `view_item`) rather than broad site-wide traffic. Multiplying a PDP conversion rate by broad site-wide sessions would overstate SKU-level demand because many site-wide visitors never view the target SKU's PDP.
+
+### Rule C: Window Alignment for Rate-Based Metrics
+`Stockout Duration (Days)` should always match the exact date range and session window of the underlying data so daily, weekly (`7`-day), and annualised (`365`-day) rates and EOQ calculations accurately reflect real velocity.
+
+---
+
+## 3. BigQuery & Looker Studio Telemetry Mapping
+
+Session behavior is aggregated at the `event_date` + `session_id` level in BigQuery using `view_item`, `purchase`, and item-level `stockstatus` parameters, then surfaced in Looker Studio across session types:
+
+| Session Type / Buckets | SQL / Telemetry Logic | Role in Calculator |
+| :--- | :--- | :--- |
+| **Pure In-Stock PDP Session** | `visited_pdp = 1`, `visited_oos_pdp = 0` across all captured channels (`source`, `medium`, `source_medium`, `campaign`) | Establishes baseline in-stock CVR and pre-OOS full-channel PDP demand context |
+| **OOS Abandoned (No Purchase)** | `visited_oos_pdp = 1` and `made_purchase = 0` | Part of total OOS PDP sessions; `£0` recorded sales in standard reporting |
+| **OOS Recovered (Purchased)** | `visited_oos_pdp = 1` and `made_purchase = 1` | Part of total OOS PDP sessions; captures sessions that converted (typically on substitute/available items) |
+
+### Telemetry Audit Notes
+- **Session vs. Item Grain:** Session flags (`visited_pdp`, `visited_oos_pdp`, `visited_instock_pdp`, `made_purchase`) are evaluated at the session level; verify item filters in Looker Studio when slicing by SKU so recovered purchases on substitute items are interpreted accurately.
+- **Currency Alignment:** Ensure the raw event/dashboard currency (`event_value_in_usd` in SQL vs. GBP `£` display/reporting in Looker Studio and the sheet) is consistent across your audit log (`Telemetry Mapping`).
+
+---
+
+## 4. Reference Case Study: Model Leather Jacket (14-Day Windows)
+
+Using **£85.00 AOV**, **£150.00 ordering cost per PO**, and **£12.00 annual holding cost per unit**:
+
+| Scenario / Period | Days | PDP Sessions | Baseline CVR | Recovery Rate | Gross Lost Demand | Gross Opportunity | Recovered Revenue | Net Revenue Leakage | Annualised Run Rate | Illustrative EOQ | Weekly Net Leakage | Weekly Gross Ghost Revenue |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Pre-OOS Full-Channel Velocity** (`01/09/2026 - 14/09/2026`) | 14 | 1,562 | 22.15% | 0.00% | 346 units | £29,408.56 | £0.00 | £29,408.56 | 9,020 units | 475 | - | - |
+| **Actual OOS Organic Velocity (Paid Suppressed)** (`15/09/2026 - 28/09/2026`) | 14 | 214 *(155 abn + 59 rec)* | 22.15% | 27.57% | 47 units | £4,029.09 | £1,110.82 | **£2,918.27** | 1,236 units | 176 | **£1,459.13** | **£2,014.54** |
+
+### Key Takeaways from the Case Study
+- **Full-Channel Benchmark:** Over 14 days, 1,562 in-stock PDP sessions at 22.15% CVR represent 346 units (`£29,408.56`), annualising to 9,020 units (**EOQ: 475**).
+- **Actual OOS Impact & Recovery:** Across 214 OOS PDP sessions (155 abandoned + 59 recovered), estimated gross opportunity is £4,029.09 (`£2,014.54/week`). A **27.57% recovery rate** saves £1,110.82, leaving **£2,918.27** in net leakage (**£1,459.13/week**) and a conservative **EOQ of 176**.
+
+---
+
+## 5. Workbook Structure (`Notes`, `Calculator`, `Telemetry Mapping`, `Glossary`)
+- **`Notes`:** Single-row executive briefing points and scenario-reading rules for fast leadership onboarding.
+- **`Calculator`:** Input columns (`E:K`) and pre-calculated output/weekly formula columns (`L:S`), with `Model Leather Jacket` pre-populated as a reference example.
+- **`Telemetry Mapping`:** Audit log linking Looker Studio rows (`Pure In-Stock PDP Session`, `OOS Abandoned (No Purchase)`, `OOS Recovered (Purchased)`) and dashboard links to calculator cells.
+- **`Glossary`:** Definitions, types, example values, and operational notes for every column (`B` through `S`).
